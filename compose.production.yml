@@ -18,8 +18,8 @@
 # On koroku: Compose file compose.production.yml, public service web on port
 # 3000, health check path /up. Back up the database with the dump hook (service
 # postgres, command: pg_dump -U postgres -Fc starseeker_production) and leave
-# the postgres-data volume out of the file backup, since a running database
-# is not consistent on disk.
+# the postgres-clusters volume out of the file backup, since a running
+# database is not consistent on disk.
 
 x-rails: &rails
   # Built from Dockerfile.production and pushed by .github/workflows/image.yml
@@ -44,9 +44,12 @@ x-rails: &rails
 
 services:
   postgres:
-    image: postgres:17.10-alpine
+    image: postgres:19.0-alpine
+    # The image keeps its data in <major version>/docker under the mount, so a
+    # new major version starts with an empty cluster next to the older one.
+    # Nothing converts the data: move it with pg_dump and pg_restore.
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres-clusters:/var/lib/postgresql
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     healthcheck:
@@ -91,5 +94,5 @@ services:
         condition: service_started
 
 volumes:
-  postgres-data:
+  postgres-clusters:
   redis-data:

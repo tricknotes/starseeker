@@ -1,9 +1,9 @@
 services:
   postgres:
-    image: postgres:17.10-alpine
+    image: postgres:19.0-alpine
     container_name: starseeker-postgres
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres-clusters:/var/lib/postgresql
     environment:
       POSTGRES_PASSWORD: password
   redis:
@@ -34,5 +34,5 @@ services:
       RUBYOPT: '-W:deprecated'
 
 volumes:
-  postgres-data:
+  postgres-clusters:
   bundle:
