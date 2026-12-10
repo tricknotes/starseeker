@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: ruby/setup-ruby@v1.345.0
+      - uses: ruby/setup-ruby@v1.346.0
         with:
           ruby-version: 4.0.10
       - uses: reviewdog/action-brakeman@v2.21.0

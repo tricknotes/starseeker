@@ -9,7 +9,7 @@ workflows:
     '.github/workflows/brakeman.yml':
         - 'actions/checkout@v7.0.1'
         - 'reviewdog/action-brakeman@v2.21.0'
-        - 'ruby/setup-ruby@v1.345.0'
+        - 'ruby/setup-ruby@v1.346.0'
     '.github/workflows/build.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -60,8 +60,8 @@ dependencies:
         commit: 'sha1-0fee43fec04facd0f7fb907e2e70ce622a3b7ddb'
         owner_id: 48765237
         repo_id: 229958179
-    'ruby/setup-ruby@v1.345.0':
-        ref: 'v1.345.0'
-        commit: 'sha1-145243922b4465b78e04dd66294782c7de45901f'
+    'ruby/setup-ruby@v1.346.0':
+        ref: 'v1.346.0'
+        commit: 'sha1-13841a643d859a0b8166ebb0211afbf488121be4'
         owner_id: 210414
         repo_id: 231208785
