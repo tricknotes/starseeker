@@ -8,7 +8,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17.10
+        image: postgres:19.0
         env:
           POSTGRES_PASSWORD: password
       redis:
