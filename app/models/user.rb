@@ -196,12 +196,17 @@ class User < ApplicationRecord
   end
 
   def fetch_followings
-    first_page = github_client.following(username, page: 1)
+    first_page = following_logins_on(1)
     last_page  = [last_page_number(github_client.last_response), MAX_FOLLOWER_PAGE_COUNT].min
 
-    [first_page, *fetch_following_pages(2..last_page)].flat_map {|entries|
-      entries.filter_map {|f| f['login'] if f['type'] == 'User' }
-    }
+    [first_page, *fetch_following_pages(2..last_page)].flatten
+  end
+
+  # Each account in a page becomes a Sawyer::Resource with a relation for every
+  # *_url field, about 20 KB apiece, so a page is cut down to its logins as soon
+  # as it arrives rather than after all pages are in.
+  def following_logins_on(page)
+    github_client.following(username, page: page).filter_map {|f| f['login'] if f['type'] == 'User' }
   end
 
   # The page count comes from the Link header of the first page, so that the
@@ -211,7 +216,7 @@ class User < ApplicationRecord
 
     pool = Concurrent::FixedThreadPool.new(FOLLOWING_PAGE_CONCURRENCY)
     futures = pages.map {|page|
-      Concurrent::Promises.future_on(pool) { github_client.following(username, page: page) }
+      Concurrent::Promises.future_on(pool) { following_logins_on(page) }
     }
 
     Concurrent::Promises.zip(*futures).value!
