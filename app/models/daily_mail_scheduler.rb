@@ -117,7 +117,7 @@ module DailyMailScheduler
     end
 
     def user_has_starred?(user)
-      user.daily_star_events_by_followings.present?
+      user.daily_star_events_by_followings.exists?
     end
   end
 
