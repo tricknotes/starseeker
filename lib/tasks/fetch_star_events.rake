@@ -7,10 +7,8 @@ namespace :star_events do
     Rails.logger.info "[star_events:fetch] start: hours=#{hours}, since=#{since}"
     Rails.logger.info "[star_events:fetch] #{User.with_valid_token.count} users found"
 
-    # Process users in slices of FETCH_CONCURRENCY.  Waiting for each slice to
-    # complete before starting the next one lets GC.compact reclaim memory from
-    # finished users (logins arrays, Sawyer objects, etc.) before new users
-    # are loaded.  This avoids accumulating all users' data in memory at once.
+    # Users are loaded and processed one slice of FETCH_CONCURRENCY at a time,
+    # so that only one slice's users and their followings are held at once.
     pool = Concurrent::FixedThreadPool.new(StarEvent::FETCH_CONCURRENCY)
 
     User.with_valid_token.find_in_batches(batch_size: StarEvent::FETCH_CONCURRENCY) do |user_batch|
@@ -37,8 +35,6 @@ namespace :star_events do
           Rails.logger.error "[star_events:fetch] failed: #{future.reason.class}: #{future.reason.message}"
         end
       end
-
-      GC.compact
     end
 
     pool.shutdown
