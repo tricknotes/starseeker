@@ -129,7 +129,7 @@ describe DailyMailScheduler do
       before do
         user.activate!
 
-        allow(subject).to receive(:user_has_starred?).and_raise(Octokit::Unauthorized)
+        allow(subject).to receive(:user_has_starred?).and_raise(GithubGraphql::Unauthorized)
 
         subject.schedule [user]
 

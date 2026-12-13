@@ -43,11 +43,26 @@ class StarEvent < ApplicationRecord
     # routinely triggers RESOURCE_LIMITS_EXCEEDED;
     GRAPHQL_BATCH_SIZE = ENV.fetch('GRAPHQL_BATCH_SIZE', 5).to_i
     GRAPHQL_PAGE_SIZE = ENV.fetch('GRAPHQL_PAGE_SIZE', 10).to_i
+    # The pages after the first are asked for one login at a time, so they can
+    # be as large as GitHub allows.
+    GRAPHQL_NEXT_PAGE_SIZE = 100
 
-    # One starred repository, normalized from either API shape.  The GraphQL
-    # and the REST path return the same information under different names, so
-    # they are converted here and share a single set of parsing rules from
-    # then on.
+    STARRED_REPOSITORY_FIELDS = <<~GQL
+      edges {
+        starredAt
+        node {
+          nameWithOwner
+          isPrivate
+          description
+          primaryLanguage { name }
+          stargazerCount
+          owner { login avatarUrl }
+        }
+      }
+      pageInfo { hasNextPage endCursor }
+    GQL
+
+    # One starred repository, as parsed from a GraphQL StarredRepositoryEdge.
     StarredRepository = Data.define(
       :starred_at,
       :private,
@@ -58,7 +73,6 @@ class StarEvent < ApplicationRecord
       :owner_login,
       :owner_avatar_url
     ) do
-      # A GraphQL StarredRepositoryEdge.
       def self.from_graphql_edge(edge)
         node = edge['node']
 
@@ -74,23 +88,6 @@ class StarEvent < ApplicationRecord
         )
       end
 
-      # An entry of Octokit::Client#starred requested with the star+json media
-      # type, which wraps the repository in a starred_at / repo pair.
-      def self.from_rest_item(item)
-        repo       = item.repo
-        starred_at = item.starred_at
-
-        new(
-          starred_at:       starred_at.is_a?(String) ? Time.parse(starred_at) : starred_at,
-          private:          repo[:private],
-          name:             repo.full_name,
-          description:      repo.description,
-          language:         repo.language,
-          stargazers_count: repo.stargazers_count,
-          owner_login:      repo.owner.login,
-          owner_avatar_url: repo.owner.avatar_url,
-        )
-      end
     end
 
     class_methods do
@@ -101,17 +98,17 @@ class StarEvent < ApplicationRecord
       # HTTP round-trips from N_logins to N_logins/GRAPHQL_BATCH_SIZE.
       #
       # When a user has more starred repos than GRAPHQL_PAGE_SIZE within the
-      # lookback window the method falls back to the REST path for that user,
-      # keeping the happy-path lean while remaining correct.
-      def fetch_and_upsert(token:, logins:, since:, debug: false, fallback_client: nil)
+      # lookback window, the rest are fetched page by page for that user alone,
+      # keeping the batched first pages small.
+      def fetch_and_upsert(token:, logins:, since:, debug: false)
         total = logins.size
         processed = 0
-        needs_rest_fallback = []
+        next_pages = {}
 
         Rails.logger.info "[graphql] start: #{total} logins, batch_size=#{GRAPHQL_BATCH_SIZE}, page_size=#{GRAPHQL_PAGE_SIZE}, since=#{since}" if debug
 
-        # Open a single persistent HTTPS connection for all batch requests
-        # (N_logins / GRAPHQL_BATCH_SIZE of them, sent serially).
+        # Open a single persistent HTTPS connection for all requests, sent
+        # serially.
         GithubGraphql.connect do |http|
 
           logins.each_slice(GRAPHQL_BATCH_SIZE) do |batch|
@@ -128,48 +125,28 @@ class StarEvent < ApplicationRecord
             end
 
             batch.each_with_index do |login, idx|
-              user_data = result.dig('data', "u#{idx}")
-              unless user_data
+              starred_repositories = result.dig('data', "u#{idx}", 'starredRepositories')
+              unless starred_repositories
                 Rails.logger.warn "[graphql] no data for @#{login} (u#{idx})" if debug
                 next
               end
 
-              edges     = user_data.dig('starredRepositories', 'edges') || []
-              page_info = user_data.dig('starredRepositories', 'pageInfo') || {}
-
-              star_events, repos, done = build_upsert_rows(
-                login:                login,
-                starred_repositories: edges.lazy.map {|edge| StarredRepository.from_graphql_edge(edge) },
-                since:                since,
-                debug:                debug,
-                tag:                  'graphql'
-              )
-
-              upsert_events(star_events, debug)        unless star_events.empty?
-              upsert_repositories(repos.values, debug) unless repos.empty?
-
-              # If there are more pages and we have not yet reached `since`,
-              # the REST path must fetch the remaining pages.
-              if !done && page_info['hasNextPage']
-                Rails.logger.info "[graphql] @#{login} has more pages – queued for REST fallback" if debug
-                needs_rest_fallback << login
+              cursor = upsert_starred_page(login, starred_repositories, since, debug)
+              if cursor
+                Rails.logger.info "[graphql] @#{login} has more pages – queued" if debug
+                next_pages[login] = cursor
               end
             end
 
             GC.compact
           end
-        end
 
-        if needs_rest_fallback.any?
-          Rails.logger.info "[graphql] REST fallback for #{needs_rest_fallback.size} logins" if debug
-          client = fallback_client || Settings.github_client
-          needs_rest_fallback.each_with_index do |login, idx|
-            # upsert_all is idempotent, so re-fetching page 1 is safe.
-            fetch_each_page(client, login, since, debug) do |star_events, repos|
-              upsert_events(star_events, debug)
-              upsert_repositories(repos, debug)
+          if next_pages.any?
+            Rails.logger.info "[graphql] next pages for #{next_pages.size} logins" if debug
+            next_pages.each_with_index do |(login, cursor), idx|
+              fetch_next_pages(http, token, login, cursor, since, debug)
+              GC.compact if (idx + 1) % FETCH_CONCURRENCY == 0
             end
-            GC.compact if (idx + 1) % FETCH_CONCURRENCY == 0
           end
         end
 
@@ -178,16 +155,58 @@ class StarEvent < ApplicationRecord
 
       private
 
-      # Turn normalized starred repositories into the rows expected by
-      # upsert_events / upsert_repositories.  Both the GraphQL and the REST
-      # path go through here, so the rules for what is stored and what is
-      # skipped live in one place.
+      # Store one page of a StarredRepositoryConnection. Returns the cursor to
+      # fetch the next page from, or nil when the rest is older than `since`
+      # or there is no more.
+      def upsert_starred_page(login, starred_repositories, since, debug)
+        edges = starred_repositories['edges'] || []
+
+        star_events, repos, done = build_upsert_rows(
+          login:                login,
+          starred_repositories: edges.lazy.map {|edge| StarredRepository.from_graphql_edge(edge) },
+          since:                since,
+          debug:                debug
+        )
+
+        upsert_events(star_events, debug)        unless star_events.empty?
+        upsert_repositories(repos.values, debug) unless repos.empty?
+
+        page_info = starred_repositories['pageInfo'] || {}
+        page_info['endCursor'] if !done && page_info['hasNextPage']
+      end
+
+      def fetch_next_pages(http, token, login, cursor, since, debug)
+        while cursor
+          Rails.logger.info "[graphql] @#{login} fetching the page after #{cursor}" if debug
+
+          result = GithubGraphql.execute(http, token, <<~GQL)
+            query {
+              user(login: #{login.to_json}) {
+                starredRepositories(first: #{GRAPHQL_NEXT_PAGE_SIZE}, after: #{cursor.to_json}, orderBy: {field: STARRED_AT, direction: DESC}) {
+                  #{STARRED_REPOSITORY_FIELDS}
+                }
+              }
+            }
+          GQL
+
+          starred_repositories = result.dig('data', 'user', 'starredRepositories')
+          unless starred_repositories
+            Rails.logger.error "[graphql] @#{login} next page failed: #{(result['errors'] || result['message']).inspect}"
+            break
+          end
+
+          cursor = upsert_starred_page(login, starred_repositories, since, debug)
+        end
+      end
+
+      # Turn starred repositories into the rows expected by upsert_events /
+      # upsert_repositories.
       #
       # Returns [star_events_array, repos_hash, done_boolean].
       # done is true once a repository older than `since` is reached; the list
       # is ordered newest first, so nothing behind it is relevant.  Callers
       # pass a lazy enumerator so that nothing past that point is parsed.
-      def build_upsert_rows(login:, starred_repositories:, since:, debug:, tag:)
+      def build_upsert_rows(login:, starred_repositories:, since:, debug:)
         actor_avatar_url = "https://github.com/#{login}.png"
         star_events = []
         repos       = {}
@@ -195,17 +214,17 @@ class StarEvent < ApplicationRecord
 
         starred_repositories.each do |starred|
           if starred.starred_at < since
-            Rails.logger.info "[#{tag}] @#{login} reached since (#{starred.name} starred_at=#{starred.starred_at}), stopping" if debug
+            Rails.logger.info "[graphql] @#{login} reached since (#{starred.name} starred_at=#{starred.starred_at}), stopping" if debug
             done = true
             break
           end
 
           if starred.private
-            Rails.logger.info "[#{tag}] @#{login} skipping private repo #{starred.name}" if debug
+            Rails.logger.info "[graphql] @#{login} skipping private repo #{starred.name}" if debug
             next
           end
 
-          Rails.logger.info "[#{tag}] @#{login} +#{starred.name} (starred_at=#{starred.starred_at})" if debug
+          Rails.logger.info "[graphql] @#{login} +#{starred.name} (starred_at=#{starred.starred_at})" if debug
 
           star_events << {
             actor_login:      login,
@@ -236,63 +255,13 @@ class StarEvent < ApplicationRecord
           <<~GQL
             u#{idx}: user(login: #{login.to_json}) {
               starredRepositories(first: #{GRAPHQL_PAGE_SIZE}, orderBy: {field: STARRED_AT, direction: DESC}) {
-                edges {
-                  starredAt
-                  node {
-                    nameWithOwner
-                    isPrivate
-                    description
-                    primaryLanguage { name }
-                    stargazerCount
-                    owner { login avatarUrl }
-                  }
-                }
-                pageInfo { hasNextPage endCursor }
+                #{STARRED_REPOSITORY_FIELDS}
               }
             }
           GQL
         end.join
 
         GithubGraphql.execute(http, token, "query {\n#{aliases_str}}")
-      end
-
-      def fetch_each_page(client, login, since, debug)
-        (1..).each do |page|
-          Rails.logger.info "[fetch_each_page] @#{login} fetching page=#{page}" if debug
-
-          starred = client.starred(
-            login,
-            sort: 'created',
-            direction: 'desc',
-            per_page: Octokit.per_page,
-            page: page,
-            headers: { accept: 'application/vnd.github.v3.star+json' }
-          )
-
-          Rails.logger.info "[fetch_each_page] @#{login} page=#{page}: #{starred.size} items" if debug
-          break if starred.empty?
-
-          star_events, repos, done = build_upsert_rows(
-            login:                login,
-            starred_repositories: starred.lazy.map {|item| StarredRepository.from_rest_item(item) },
-            since:                since,
-            debug:                debug,
-            tag:                  'fetch_each_page'
-          )
-
-          Rails.logger.info "[fetch_each_page] @#{login} page=#{page}: yielding #{star_events.size} events" if debug
-          yield star_events, repos.values unless star_events.empty?
-
-          if done
-            Rails.logger.info "[fetch_each_page] @#{login} stopped at since threshold" if debug
-            break
-          end
-
-          if starred.size < Octokit.per_page
-            Rails.logger.info "[fetch_each_page] @#{login} last page (#{starred.size} < #{Octokit.per_page})" if debug
-            break
-          end
-        end
       end
 
       def upsert_events(star_events, debug)

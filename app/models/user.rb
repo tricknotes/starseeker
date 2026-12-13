@@ -1,8 +1,6 @@
 class User < ApplicationRecord
   MAX_FOLLOWER_PAGE_COUNT = 50
-  # Pages of followings after the first one are fetched this many at a time.
-  # GitHub asks clients to avoid many concurrent requests on one token.
-  FOLLOWING_PAGE_CONCURRENCY = 5
+  FOLLOWING_PAGE_SIZE = 100
 
   # How far back the "daily" and "recent" listings look.
   DAILY_TERM  = 1.day
@@ -195,40 +193,44 @@ class User < ApplicationRecord
     StarEvent.by(username).where(repo_name: repo_names).pluck(:repo_name).to_set
   end
 
+  # GraphQL rather than the REST API: a REST page of 100 accounts becomes
+  # Sawyer::Resource objects of about 2 MB, against a few KB of logins here.
+  # The pages are then fetched one after another, since each needs the cursor
+  # of the previous one; star_events:fetch sends far more requests for the
+  # stars of these accounts than for the accounts themselves.
   def fetch_followings
-    first_page = following_logins_on(1)
-    last_page  = [last_page_number(github_client.last_response), MAX_FOLLOWER_PAGE_COUNT].min
+    logins = []
+    cursor = nil
 
-    [first_page, *fetch_following_pages(2..last_page)].flatten
+    GithubGraphql.connect do |http|
+      MAX_FOLLOWER_PAGE_COUNT.times do
+        result    = GithubGraphql.execute(http, access_token, following_query_after(cursor))
+        following = result.dig('data', 'viewer', 'following')
+        raise GithubGraphql::Error, (result['errors'] || result['message']).inspect unless following
+
+        logins.concat(following['nodes'].filter_map {|node| node&.dig('login') })
+
+        page_info = following['pageInfo']
+        break unless page_info['hasNextPage']
+
+        cursor = page_info['endCursor']
+      end
+    end
+
+    logins
   end
 
-  # Each account in a page becomes a Sawyer::Resource with a relation for every
-  # *_url field, about 20 KB apiece, so a page is cut down to its logins as soon
-  # as it arrives rather than after all pages are in.
-  def following_logins_on(page)
-    github_client.following(username, page: page).filter_map {|f| f['login'] if f['type'] == 'User' }
-  end
-
-  # The page count comes from the Link header of the first page, so that the
-  # rest can be asked for at once instead of one after another.
-  def fetch_following_pages(pages)
-    return [] if pages.none?
-
-    pool = Concurrent::FixedThreadPool.new(FOLLOWING_PAGE_CONCURRENCY)
-    futures = pages.map {|page|
-      Concurrent::Promises.future_on(pool) { following_logins_on(page) }
-    }
-
-    Concurrent::Promises.zip(*futures).value!
-  ensure
-    pool&.shutdown
-  end
-
-  def last_page_number(response)
-    last = response&.rels&.[](:last)
-    return 1 unless last
-
-    Rack::Utils.parse_query(URI(last.href).query)['page'].to_i
+  def following_query_after(cursor)
+    <<~GQL
+      query {
+        viewer {
+          following(first: #{FOLLOWING_PAGE_SIZE}#{", after: #{cursor.to_json}" if cursor}) {
+            nodes { login }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+      }
+    GQL
   end
 
   def generate_token

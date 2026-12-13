@@ -9,8 +9,11 @@ module GithubGraphql
   HOST = 'api.github.com'
   PATH = '/graphql'
 
-  # GitHub answered, but not with query data (e.g. "Bad credentials").
+  # GitHub answered, but not with query data.
   Error = Class.new(StandardError)
+
+  # The token was revoked, or its account deleted. Retrying does not help.
+  Unauthorized = Class.new(Error)
 
   # What #execute raises when GitHub cannot be reached or does not answer
   # properly, for callers that want to carry on without the answer.
@@ -44,6 +47,8 @@ module GithubGraphql
       request.body             = { query: query }.to_json
 
       response = http.request(request)
+      raise Unauthorized, response.body if response.is_a?(Net::HTTPUnauthorized)
+
       JSON.parse(response.body)
     end
   end

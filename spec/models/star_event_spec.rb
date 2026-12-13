@@ -72,11 +72,11 @@ describe StarEvent do
       { 'data' => data_hash }
     end
 
-    def starred_repositories_field(edges, has_next_page: false)
+    def starred_repositories_field(edges, has_next_page: false, end_cursor: nil)
       {
         'starredRepositories' => {
           'edges'    => edges,
-          'pageInfo' => { 'hasNextPage' => has_next_page, 'endCursor' => nil },
+          'pageInfo' => { 'hasNextPage' => has_next_page, 'endCursor' => end_cursor },
         }
       }
     end
@@ -222,92 +222,120 @@ describe StarEvent do
       end
     end
 
-    # ── REST fallback when hasNextPage ──────────────────────────────────────────
+    # ── next pages when hasNextPage ─────────────────────────────────────────────
     context 'when GraphQL reports hasNextPage (more starred repos than GRAPHQL_PAGE_SIZE)' do
-      let(:fallback_client) { double(:octokit_client) }
+      let(:requests) { [] }
 
-      # Sawyer-like double for a REST starred item
-      def rest_starred_item(repo_name:, starred_at:, private: false)
-        owner = repo_name.split('/').first
-        repo = double(
-          :repo,
-          full_name:        repo_name,
-          description:      'desc',
-          language:         'Ruby',
-          stargazers_count: 5,
-          owner:            double(:owner, login: owner, avatar_url: "https://github.com/#{owner}.png"),
-        )
-        allow(repo).to receive(:[]).with(:private).and_return(private)
-        double(:starred_item, starred_at: starred_at.iso8601, repo: repo)
+      def stub_graphql_pages(*bodies)
+        allow(http).to receive(:request) {|request|
+          requests << JSON.parse(request.body)['query']
+          double(:http_response, body: bodies.shift.to_json)
+        }
+      end
+
+      def next_page(edges, end_cursor: nil)
+        { 'data' => { 'user' => starred_repositories_field(edges, has_next_page: !end_cursor.nil?, end_cursor: end_cursor) } }
       end
 
       before do
-        # GraphQL page 1: has a next page and has not reached since
-        stub_graphql graphql_response(
-          'u0' => starred_repositories_field(
-            [edge(repo_name: 'bob/first', starred_at: 30.minutes.ago)],
-            has_next_page: true
-          )
-        )
-
-        # REST fallback returns one item then signals end of pages (size < per_page)
-        allow(fallback_client).to receive(:starred).and_return(
-          [rest_starred_item(repo_name: 'bob/extra', starred_at: 1.hour.ago)]
+        stub_graphql_pages(
+          graphql_response(
+            'u0' => starred_repositories_field(
+              [edge(repo_name: 'bob/first', starred_at: 30.minutes.ago)],
+              has_next_page: true, end_cursor: 'c1'
+            )
+          ),
+          next_page([edge(repo_name: 'bob/second', starred_at: 40.minutes.ago)], end_cursor: 'c2'),
+          next_page([edge(repo_name: 'bob/third', starred_at: 50.minutes.ago, language: 'Ruby', stargazers: 5)])
         )
       end
 
-      it 'calls the REST fallback client to fetch remaining pages' do
-        StarEvent.fetch_and_upsert(
-          token:           token,
-          logins:          logins,
-          since:           since,
-          fallback_client: fallback_client
-        )
-        expect(fallback_client).to have_received(:starred).at_least(:once)
+      it 'fetches the next pages of that login after the cursor of the previous one' do
+        fetch
+
+        expect(requests.size).to eq(3)
+        expect(requests[1]).to include('user(login: "alice")', 'after: "c1"', "first: #{StarEvent::GRAPHQL_NEXT_PAGE_SIZE}")
+        expect(requests[2]).to include('after: "c2"')
       end
 
-      it 'persists star events from both the GraphQL and REST paths' do
-        StarEvent.fetch_and_upsert(
-          token:           token,
-          logins:          logins,
-          since:           since,
-          fallback_client: fallback_client
-        )
-        expect(StarEvent.pluck(:repo_name)).to contain_exactly('bob/first', 'bob/extra')
+      it 'persists star events from every page' do
+        fetch
+
+        expect(StarEvent.pluck(:repo_name)).to contain_exactly('bob/first', 'bob/second', 'bob/third')
       end
 
-      it 'persists the repository attributes returned by the REST path' do
-        StarEvent.fetch_and_upsert(
-          token:           token,
-          logins:          logins,
-          since:           since,
-          fallback_client: fallback_client
-        )
+      it 'persists the repository attributes of the next pages' do
+        fetch
 
-        expect(Repository.find_by(name: 'bob/extra')).to have_attributes(
-          description:      'desc',
+        expect(Repository.find_by(name: 'bob/third')).to have_attributes(
           language:         'Ruby',
           stargazers_count: 5,
           owner_login:      'bob',
           owner_avatar_url: 'https://github.com/bob.png'
         )
-        expect(StarEvent.find_by(repo_name: 'bob/extra').repo_owner).to eq('bob')
       end
 
-      context 'when the REST fallback returns a private repo' do
+      context 'when a next page reaches the since threshold' do
         before do
-          allow(fallback_client).to receive(:starred).and_return([
-            rest_starred_item(repo_name: 'bob/secret', starred_at: 1.hour.ago, private: true),
-          ])
+          stub_graphql_pages(
+            graphql_response(
+              'u0' => starred_repositories_field(
+                [edge(repo_name: 'bob/first', starred_at: 30.minutes.ago)],
+                has_next_page: true, end_cursor: 'c1'
+              )
+            ),
+            next_page([
+              edge(repo_name: 'bob/second', starred_at: 40.minutes.ago),
+              edge(repo_name: 'bob/old',    starred_at: 3.hours.ago),
+            ], end_cursor: 'c2')
+          )
+        end
+
+        it 'stops there' do
+          fetch
+
+          expect(requests.size).to eq(2)
+          expect(StarEvent.pluck(:repo_name)).to contain_exactly('bob/first', 'bob/second')
+        end
+      end
+
+      context 'when a next page has a private repo' do
+        before do
+          stub_graphql_pages(
+            graphql_response(
+              'u0' => starred_repositories_field(
+                [edge(repo_name: 'bob/first', starred_at: 30.minutes.ago)],
+                has_next_page: true, end_cursor: 'c1'
+              )
+            ),
+            next_page([edge(repo_name: 'bob/secret', starred_at: 1.hour.ago, private: true)])
+          )
         end
 
         it 'does not persist the private repo' do
-          StarEvent.fetch_and_upsert(
-            token:           token,
-            logins:          logins,
-            since:           since,
-            fallback_client: fallback_client
+          fetch
+
+          expect(StarEvent.pluck(:repo_name)).to contain_exactly('bob/first')
+        end
+      end
+
+      context 'when GitHub answers a next page with errors' do
+        before do
+          stub_graphql_pages(
+            graphql_response(
+              'u0' => starred_repositories_field(
+                [edge(repo_name: 'bob/first', starred_at: 30.minutes.ago)],
+                has_next_page: true, end_cursor: 'c1'
+              )
+            ),
+            { 'errors' => [{ 'message' => 'Something went wrong' }] }
           )
+        end
+
+        it 'keeps what was fetched and gives up on that login' do
+          expect { fetch }.not_to raise_error
+
+          expect(requests.size).to eq(2)
           expect(StarEvent.pluck(:repo_name)).to contain_exactly('bob/first')
         end
       end
