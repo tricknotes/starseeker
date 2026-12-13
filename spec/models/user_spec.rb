@@ -247,106 +247,98 @@ describe User do
   end
 
   describe '#followings' do
-    subject(:user) { build(:user, username: 'alice') }
+    subject(:user) { create(:user, :with_authentication, username: 'alice') }
 
-    let(:client) { instance_double(Octokit::Client) }
+    let(:http) { instance_double(Net::HTTP) }
+    let(:requests) { [] }
+    let(:pages) { [following_page(%w(bob))] }
 
     before do
-      allow(user).to receive(:github_client).and_return(client)
-      allow(client).to receive(:last_response).and_return(response_with_last_page(nil))
+      allow(Net::HTTP).to receive(:start).and_yield(http)
+      allow(http).to receive(:request) {|request|
+        requests << request
+        page = pages[[requests.size, pages.size].min - 1]
+        page.is_a?(Net::HTTPResponse) ? page : instance_double(Net::HTTPResponse, body: page.to_json)
+      }
     end
 
-    def following_entry(login:, type: 'User')
-      { 'login' => login, 'type' => type }
+    def following_page(logins, end_cursor: nil)
+      {
+        'data' => {
+          'viewer' => {
+            'following' => {
+              'nodes'    => logins.map {|login| { 'login' => login } },
+              'pageInfo' => { 'hasNextPage' => !end_cursor.nil?, 'endCursor' => end_cursor },
+            },
+          },
+        },
+      }
     end
 
-    def response_with_last_page(page)
-      rels = page ? { last: double(href: "https://api.github.com/user/1/following?per_page=100&page=#{page}") } : {}
+    def unauthorized_response
+      Net::HTTPUnauthorized.new('1.1', '401', 'Unauthorized').tap {|response|
+        allow(response).to receive(:body).and_return({ message: 'Bad credentials' }.to_json)
+      }
+    end
 
-      instance_double(Sawyer::Response, rels: rels)
+    def query_of(request)
+      JSON.parse(request.body)['query']
+    end
+
+    it 'asks GitHub with the token of the user' do
+      user.followings
+
+      expect(requests.first['Authorization']).to eq("bearer #{user.access_token}")
     end
 
     context 'when followings span several pages' do
-      before do
-        allow(client).to receive(:last_response).and_return(response_with_last_page(3))
-        allow(client).to receive(:following) {|_, page:| [following_entry(login: "user#{page}")] }
-      end
+      let(:pages) {
+        [
+          following_page(%w(user1), end_cursor: 'c1'),
+          following_page(%w(user2), end_cursor: 'c2'),
+          following_page(%w(user3)),
+        ]
+      }
 
       it 'fetches every page and keeps them in order' do
         expect(user.followings).to eq(%w(user1 user2 user3))
-        expect(client).to have_received(:following).with('alice', page: 1).once
-        expect(client).to have_received(:following).with('alice', page: 2).once
-        expect(client).to have_received(:following).with('alice', page: 3).once
+        expect(requests.size).to eq(3)
       end
 
-      it 'fetches the pages after the first one concurrently' do
-        started = Queue.new
-        release = Queue.new
-        allow(client).to receive(:following) {|_, page:|
-          if page > 1
-            started << page
-            release.pop
-          end
+      it 'asks for each page after the cursor of the previous one' do
+        user.followings
 
-          [following_entry(login: "user#{page}")]
-        }
-
-        thread = Thread.new { user.followings }
-        # Page 3 is asked for while page 2 is still waiting for its answer.
-        2.times { Timeout.timeout(5) { started.pop } }
-        2.times { release << true }
-
-        expect(thread.value).to eq(%w(user1 user2 user3))
+        expect(query_of(requests[0])).not_to include('after:')
+        expect(query_of(requests[1])).to include('after: "c1"')
+        expect(query_of(requests[2])).to include('after: "c2"')
       end
 
       it 'does not fetch beyond MAX_FOLLOWER_PAGE_COUNT' do
         stub_const('User::MAX_FOLLOWER_PAGE_COUNT', 2)
 
         expect(user.followings).to eq(%w(user1 user2))
-        expect(client).not_to have_received(:following).with('alice', page: 3)
-      end
-
-      it 'raises what a page raised' do
-        allow(client).to receive(:following).with('alice', page: 2).and_raise(Octokit::Unauthorized)
-
-        expect { user.followings }.to raise_error(Octokit::Unauthorized)
+        expect(requests.size).to eq(2)
       end
     end
 
-    context 'when followings include both users and organizations' do
-      before do
-        allow(client).to receive(:following).and_return([
-          following_entry(login: 'bob',       type: 'User'),
-          following_entry(login: 'acme-corp', type: 'Organization'),
-          following_entry(login: 'carol',     type: 'User'),
-        ])
-      end
+    context 'when the token is rejected' do
+      let(:pages) { [unauthorized_response] }
 
-      it 'returns only user logins' do
-        expect(user.followings).to contain_exactly('bob', 'carol')
-      end
-
-      it 'excludes organizations' do
-        expect(user.followings).not_to include('acme-corp')
+      it 'raises GithubGraphql::Unauthorized' do
+        expect { user.followings }.to raise_error(GithubGraphql::Unauthorized)
       end
     end
 
-    context 'when all followings are organizations' do
-      before do
-        allow(client).to receive(:following).and_return([
-          following_entry(login: 'acme-corp', type: 'Organization'),
-        ])
-      end
+    context 'when GitHub answers without the followings' do
+      let(:pages) { [{ 'errors' => [{ 'message' => 'Something went wrong' }] }] }
 
-      it 'returns an empty array' do
-        expect(user.followings).to be_empty
+      it 'raises GithubGraphql::Error' do
+        expect { user.followings }.to raise_error(GithubGraphql::Error, /Something went wrong/)
       end
     end
 
     context 'when there are no followings' do
-      before do
-        allow(client).to receive(:following).and_return([])
-      end
+      let(:pages) { [following_page([])] }
 
       it 'returns an empty array' do
         expect(user.followings).to be_empty
@@ -355,36 +347,30 @@ describe User do
       it 'does not ask GitHub again' do
         2.times { user.followings }
 
-        expect(client).to have_received(:following).once
+        expect(requests.size).to eq(1)
       end
     end
 
     context 'when they have been fetched before' do
       include ActiveSupport::Testing::TimeHelpers
 
-      subject(:user) { create(:user, username: 'alice') }
-
       before do
-        allow(client).to receive(:following).and_return([following_entry(login: 'bob')])
         user.followings
-        allow(client).to receive(:following).and_return([following_entry(login: 'carol')])
+        pages.replace([following_page(%w(carol))])
+        requests.clear
       end
 
       it 'returns them without asking GitHub again' do
         expect(user.followings).to eq(%w(bob))
-        expect(client).to have_received(:following).once
+        expect(requests).to be_empty
       end
 
       it 'returns them to whoever loads the user next' do
-        loaded = User.find(user.id)
-        allow(loaded).to receive(:github_client).and_return(client)
-
-        expect(loaded.followings).to eq(%w(bob))
+        expect(User.find(user.id).followings).to eq(%w(bob))
       end
 
       it 'does not return them for another user' do
-        other = create(:user, username: 'dave')
-        allow(other).to receive(:github_client).and_return(client)
+        other = create(:user, :with_authentication, username: 'dave')
 
         expect(other.followings).to eq(%w(carol))
       end
@@ -402,9 +388,9 @@ describe User do
         end
 
         it 'keeps them when GitHub cannot be asked' do
-          allow(client).to receive(:following).and_raise(Octokit::Unauthorized)
+          pages.replace([unauthorized_response])
 
-          expect { user.followings(refresh: true) }.to raise_error(Octokit::Unauthorized)
+          expect { user.followings(refresh: true) }.to raise_error(GithubGraphql::Unauthorized)
           expect(user.followings).to eq(%w(bob))
         end
       end

@@ -63,7 +63,7 @@ module DailyMailScheduler
       end
 
       finish_sending_mail user
-    rescue Octokit::Unauthorized
+    rescue GithubGraphql::Unauthorized
       finish_sending_mail user
       user.revoke_token!
 

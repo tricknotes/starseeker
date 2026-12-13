@@ -16,18 +16,17 @@ namespace :star_events do
     User.with_valid_token.find_in_batches(batch_size: StarEvent::FETCH_CONCURRENCY) do |user_batch|
       futures = user_batch.map do |user|
         Concurrent::Future.execute(executor: pool) do
-          client = user.github_client
           logins = (user.followings(refresh: true) + [user.username]).uniq
           Rails.logger.info "[star_events:fetch] @#{user.username}: #{logins.size} logins"
 
           StarEvent.fetch_and_upsert(
-            token:           client.access_token,
+            token:           user.access_token,
             logins:          logins,
             since:           since,
             debug:           true,
-            fallback_client: client
+            fallback_client: user.github_client
           )
-        rescue Octokit::Unauthorized
+        rescue GithubGraphql::Unauthorized
           user.revoke_token!
           Rails.logger.warn "[star_events:fetch] @#{user.username}: token revoked, skipped until next login"
         end
