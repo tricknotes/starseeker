@@ -137,15 +137,12 @@ class StarEvent < ApplicationRecord
                 next_pages[login] = cursor
               end
             end
-
-            GC.compact
           end
 
           if next_pages.any?
             Rails.logger.info "[graphql] next pages for #{next_pages.size} logins" if debug
-            next_pages.each_with_index do |(login, cursor), idx|
+            next_pages.each do |login, cursor|
               fetch_next_pages(http, token, login, cursor, since, debug)
-              GC.compact if (idx + 1) % FETCH_CONCURRENCY == 0
             end
           end
         end
