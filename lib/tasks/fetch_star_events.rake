@@ -20,11 +20,10 @@ namespace :star_events do
           Rails.logger.info "[star_events:fetch] @#{user.username}: #{logins.size} logins"
 
           StarEvent.fetch_and_upsert(
-            token:           user.access_token,
-            logins:          logins,
-            since:           since,
-            debug:           true,
-            fallback_client: user.github_client
+            token:  user.access_token,
+            logins: logins,
+            since:  since,
+            debug:  true
           )
         rescue GithubGraphql::Unauthorized
           user.revoke_token!
