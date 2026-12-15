@@ -21,6 +21,8 @@ class User < ApplicationRecord
   # the token got revoked.
   FOLLOWINGS_EXPIRY = 1.day
 
+  ACCOUNT_INFO_QUERY = 'query { viewer { login name avatarUrl } }'
+
   # GitHub answers 401 for a token the user revoked and for one whose account
   # was deleted. Neither recovers on its own, so such users are left out of
   # every batch job until they log in again.
@@ -89,7 +91,7 @@ class User < ApplicationRecord
       update!(token_revoked_at: nil)
     end
 
-    @access_token = @github_client = nil
+    @access_token = nil
   end
 
   def email_sendable?
@@ -174,8 +176,16 @@ class User < ApplicationRecord
     Rails.cache.fetch("users/#{id}/followings", expires_in: FOLLOWINGS_EXPIRY, force: refresh) { fetch_followings }
   end
 
-  def github_client
-    @github_client ||= Octokit::Client.new(login: username, access_token: access_token)
+  # The login, name and avatar URL that GitHub has for this user now, as
+  # attributes of User. The avatar URL from GraphQL carries a `u=` parameter
+  # that the one OmniAuth gives at login does not; both point at the same
+  # image.
+  def fetch_account_info(http)
+    result = GithubGraphql.execute(http, access_token, ACCOUNT_INFO_QUERY)
+    viewer = result.dig('data', 'viewer')
+    raise GithubGraphql::Error, (result['errors'] || result['message']).inspect unless viewer
+
+    { username: viewer['login'], name: viewer['name'], avatar_url: viewer['avatarUrl'] }
   end
 
   private
