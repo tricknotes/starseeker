@@ -246,6 +246,35 @@ describe User do
     end
   end
 
+  describe '#fetch_account_info' do
+    subject(:user) { create(:user, :with_authentication, username: 'alice') }
+
+    let(:http) { instance_double(Net::HTTP) }
+    let(:body) { { 'data' => { 'viewer' => { 'login' => 'alice2', 'name' => 'Alice', 'avatarUrl' => 'https://avatars.example.com/u/1' } } } }
+
+    before do
+      allow(http).to receive(:request).and_return(instance_double(Net::HTTPResponse, body: body.to_json))
+    end
+
+    it 'returns the account info as attributes of User' do
+      expect(user.fetch_account_info(http)).to eq(username: 'alice2', name: 'Alice', avatar_url: 'https://avatars.example.com/u/1')
+    end
+
+    it 'asks GitHub with the token of the user' do
+      user.fetch_account_info(http)
+
+      expect(http).to have_received(:request).with(having_attributes(to_hash: hash_including('authorization' => ['bearer GITHUB_TOKEN'])))
+    end
+
+    context 'when GitHub answers without the viewer' do
+      let(:body) { { 'errors' => [{ 'message' => 'Something went wrong' }] } }
+
+      it 'raises GithubGraphql::Error' do
+        expect { user.fetch_account_info(http) }.to raise_error(GithubGraphql::Error, /Something went wrong/)
+      end
+    end
+  end
+
   describe '#followings' do
     subject(:user) { create(:user, :with_authentication, username: 'alice') }
 
