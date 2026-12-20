@@ -52,6 +52,10 @@ services:
       - postgres-clusters:/var/lib/postgresql
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      # Read only when a cluster is first initialised. migrate would create
+      # the database as well, but a host that loads a dump into a new copy
+      # of this service alone (koroku's restore drill) needs it to be there.
+      POSTGRES_DB: starseeker_production
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres"]
       interval: 2s
