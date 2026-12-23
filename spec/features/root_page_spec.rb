@@ -14,6 +14,13 @@ feature 'Root page' do
       expect(og_image).to match(%r{\Ahttp://www\.example\.com/assets/og-image-\h+\.png\z})
     end
 
+    scenario 'Lay the page out at the width of the device' do
+      visit root_path
+
+      viewport = page.find('meta[name="viewport"]', visible: false)[:content]
+      expect(viewport).to eq('width=device-width, initial-scale=1')
+    end
+
     scenario 'Send a content security policy' do
       visit root_path
 

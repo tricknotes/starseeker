@@ -10,7 +10,6 @@
 
 html {
   overflow-x: hidden;
-  min-width: 550px;
 }
 
 body {
@@ -133,7 +132,7 @@ li {
   float: right;
 }
 
-.stargazers > .starred_at {
+.stargazers .starred_at {
   float: none;
 }
 
@@ -214,4 +213,124 @@ footer span {
   top: 0;
   right: 0;
   border: 0;
+}
+
+/* The ribbon (149px) fits beside the 650px column only above this width;
+ * below it, it would cover the sign in link. */
+@media (max-width: 950px) {
+  #fork-me {
+    display: none;
+  }
+}
+
+/* 650px column + 60px padding on both sides of #content. */
+@media (max-width: 770px) {
+  header {
+    padding: 16px 16px 0 16px;
+  }
+
+  header h1 {
+    margin: 0;
+  }
+
+  nav {
+    display: block;
+    float: none;
+  }
+
+  nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 24px;
+    margin: 4px 0 0 0;
+  }
+
+  nav li {
+    min-width: 0;
+    padding: 0;
+  }
+
+  nav a {
+    display: block;
+    padding: 12px 0;
+  }
+
+  #content {
+    padding: 0 16px 30px 16px;
+    overflow-wrap: anywhere;
+  }
+
+  #members {
+    min-height: 0;
+    padding: 16px 0 0 0;
+  }
+
+  #members ul {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+  }
+
+  #members li {
+    width: auto;
+  }
+
+  #usage ol {
+    padding-left: 24px;
+  }
+
+  .repo_row td {
+    display: block;
+  }
+
+  .repo_row .repo_stargazers {
+    width: auto;
+    padding: 6px 0;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .stargazers {
+    display: block;
+    float: none;
+    padding: 6px 0;
+    text-align: left;
+  }
+
+  .stargazer {
+    display: inline-block;
+    white-space: nowrap;
+  }
+
+  .description {
+    clear: both;
+  }
+
+  #feed {
+    display: block;
+    float: none;
+    margin-top: 8px;
+    text-align: left;
+  }
+
+  /* iOS Safari zooms the page in on focusing a field smaller than 16px. */
+  input[type="text"] {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 8px;
+    font-size: 16px;
+  }
+
+  input[type="submit"] {
+    padding: 10px 24px;
+    font-size: 16px;
+  }
+
+  footer {
+    padding: 24px 0;
+    text-align: left;
+  }
+
+  footer span {
+    margin: 0 16px;
+  }
 }
