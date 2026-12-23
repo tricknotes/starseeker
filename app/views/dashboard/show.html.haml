@@ -31,9 +31,10 @@
       = render 'shared/repository_summary', repo: repo
       %span.stargazers
         - events.each do |event|
-          = image_link_to_github_url event.actor
-          %span.starred_at
-            = time_ago_in_words event.starred_at
+          %span.stargazer
+            = image_link_to_github_url event.actor
+            %span.starred_at
+              = time_ago_in_words event.starred_at
       %div
         %span.description
           = repo.description
