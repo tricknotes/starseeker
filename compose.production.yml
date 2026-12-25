@@ -10,6 +10,10 @@
 # Optional: SENTRY_DSN
 #   MAILGUN_SMTP_LOGIN, MAILGUN_SMTP_PASSWORD   Mailgun SMTP credentials (mail)
 #   MAILGUN_SMTP_SERVER, MAILGUN_SMTP_PORT      default smtp.mailgun.org:587
+#   OTEL_EXPORTER_OTLP_ENDPOINT   where web sends traces, logs and metrics, for
+#                                 example http://openobserve:5080/api/default
+#   OTEL_EXPORTER_OTLP_HEADERS    for example Authorization=Basic <token>
+#   OTEL_SERVICE_NAME             for example starseeker
 #
 # The web service listens on port 3000 and answers /up (any host) once the
 # database is migrated. TLS is terminated by the reverse proxy in front of it.
