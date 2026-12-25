@@ -69,7 +69,9 @@ describe 'update_account_info' do
   it 'keeps the account info and goes on when GitHub answers without it' do
     allow(http).to receive(:request).and_return(instance_double(Net::HTTPResponse, body: { 'errors' => [{ 'message' => 'Something went wrong' }] }.to_json))
 
-    expect { invoke }.to output(/Something went wrong/).to_stderr
+    expect(Rails.logger).to receive(:error).with(/Something went wrong/)
+
+    invoke
 
     expect(user.reload).to have_attributes(username: 'alice', name: 'Alice')
   end
