@@ -5,6 +5,7 @@ ruby '4.0.10'
 gem 'rails', '~> 8.1.0'
 
 gem 'haml'
+gem 'lograge'
 gem 'octokit'
 gem 'omniauth'
 gem 'omniauth-github'
