@@ -1,0 +1,34 @@
+# Sends traces, logs and metrics over OTLP. The destination, credentials and
+# service name come from the standard OpenTelemetry environment variables:
+# https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/
+# Only Puma sends them. One-off commands and the scheduled tasks run in
+# containers that koroku does not link to the collector.
+if ENV['OTEL_EXPORTER_OTLP_ENDPOINT'].present? && defined?(Puma) && Puma.cli_config
+  Bundler.require(:telemetry)
+
+  otel_logger = Logger.new(STDOUT, level: :warn)
+
+  OpenTelemetry::SDK.configure do |config|
+    config.logger = otel_logger
+    config.use_all('OpenTelemetry::Instrumentation::Rack' => { untraced_endpoints: ['/up'] })
+  end
+
+  # Sending the log of a failed export would fail again, for as long as the
+  # collector is unreachable.
+  otel_logger.skip_otel_emit = true
+
+  # Requests waiting for a thread or a connection do not show up in traces.
+  # The values are read at each export, every 60 seconds by default.
+  meter = OpenTelemetry.meter_provider.meter('starseeker')
+  {
+    # Puma.stats_hash resets backlog_max on every call. The gauges are read in
+    # the order they are created, so this one comes first.
+    'puma.backlog.max' => -> { Puma.stats_hash[:backlog_max] },
+    # Includes requests waiting for a thread, so it can exceed puma.threads.max.
+    'puma.threads.busy' => -> { Puma.stats_hash[:busy_threads] },
+    'puma.threads.max' => -> { Puma.stats_hash[:max_threads] },
+    'db.pool.size' => -> { ActiveRecord::Base.connection_pool.stat[:size] },
+    'db.pool.busy' => -> { ActiveRecord::Base.connection_pool.stat[:busy] },
+    'db.pool.waiting' => -> { ActiveRecord::Base.connection_pool.stat[:waiting] },
+  }.each { |name, callback| meter.create_observable_gauge(name, callback:) }
+end

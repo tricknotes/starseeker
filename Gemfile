@@ -29,3 +29,18 @@ group :test do
   gem 'factory_bot_rails'
   gem 'rspec-rails', groups: %i(development)
 end
+
+# Installed only where BUNDLE_WITH names it (Dockerfile.production), and loaded
+# by config/initializers/opentelemetry.rb when there is somewhere to send to.
+group :telemetry, optional: true do
+  gem 'opentelemetry-exporter-otlp'
+  gem 'opentelemetry-exporter-otlp-logs'
+  gem 'opentelemetry-exporter-otlp-metrics'
+  gem 'opentelemetry-instrumentation-logger'
+  gem 'opentelemetry-instrumentation-net_http'
+  gem 'opentelemetry-instrumentation-pg'
+  gem 'opentelemetry-instrumentation-rails'
+  gem 'opentelemetry-logs-sdk'
+  gem 'opentelemetry-metrics-sdk'
+  gem 'opentelemetry-sdk'
+end

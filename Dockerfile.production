@@ -7,7 +7,8 @@ WORKDIR /app
 ENV RAILS_ENV=production \
     BUNDLE_DEPLOYMENT=1 \
     BUNDLE_PATH=/usr/local/bundle \
-    BUNDLE_WITHOUT="development test"
+    BUNDLE_WITHOUT="development test" \
+    BUNDLE_WITH="telemetry"
 # The base image already has libyaml, and the precompiled pg gem ships its
 # own libpq, so jemalloc is the only runtime package added.
 RUN apt-get update -qq \
