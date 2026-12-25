@@ -28,5 +28,11 @@ describe 'Sessions' do
       expect(user).not_to be_token_revoked
       expect(user.access_token).to eq('NEW_TOKEN')
     end
+
+    it 'keeps the authorization code out of the logged URL' do
+      get '/auth/github/callback', params: {code: 'AUTHORIZATION_CODE', country_code: 'JP'}
+
+      expect(request.filtered_path).to eq '/auth/github/callback?code=[FILTERED]&country_code=JP'
+    end
   end
 end

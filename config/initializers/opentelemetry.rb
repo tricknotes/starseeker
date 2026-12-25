@@ -17,6 +17,18 @@ if ENV['OTEL_EXPORTER_OTLP_ENDPOINT'].present? && defined?(Puma) && Puma.cli_con
   # collector is unreachable.
   otel_logger.skip_otel_emit = true
 
+  # Rack records the query string as it arrives. Action Pack applies
+  # filter_parameters to it, but only for requests that reach a controller, which
+  # a failed login and a 404 do not.
+  query_filter = OpenTelemetry::SDK::Trace::SpanProcessor.new
+  query_filter.define_singleton_method(:on_start) do |span, _parent_context|
+    next unless (query = span.attributes['url.query'])
+
+    request = ActionDispatch::Request.new(Rails.application.env_config.merge('QUERY_STRING' => query))
+    span.set_attribute('url.query', request.filtered_path.delete_prefix('?'))
+  end
+  OpenTelemetry.tracer_provider.add_span_processor(query_filter)
+
   # Requests waiting for a thread or a connection do not show up in traces.
   # The values are read at each export, every 60 seconds by default.
   meter = OpenTelemetry.meter_provider.meter('starseeker')
