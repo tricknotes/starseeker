@@ -6,11 +6,32 @@
 if ENV['OTEL_EXPORTER_OTLP_ENDPOINT'].present? && defined?(Puma) && Puma.cli_config
   Bundler.require(:telemetry)
 
-  otel_logger = Logger.new(STDOUT, level: :warn)
+  otel_logger = Logger.new(STDOUT, level: :warn, formatter: JsonLogFormatter.new)
+
+  # The JSON line would arrive as one string in the body. As attributes, its
+  # fields can be searched and aggregated.
+  log_fields = OpenTelemetry::SDK::Logs::LogRecordProcessor.new
+  log_fields.define_singleton_method(:on_emit) do |record, _context|
+    fields = JSON.parse(record.body)
+    next unless fields.is_a?(Hash)
+
+    record.body = fields.delete('message')
+    # Attributes hold no nested values, and the record has its own time and level.
+    record.attributes = fields.except('timestamp', 'level').transform_values do |value|
+      value.is_a?(Enumerable) ? value.to_json : value
+    end
+  rescue JSON::ParserError
+    # A line from a logger without JsonLogFormatter is sent as it is.
+  end
 
   OpenTelemetry::SDK.configure do |config|
     config.logger = otel_logger
     config.use_all('OpenTelemetry::Instrumentation::Rack' => { untraced_endpoints: ['/up'] })
+    # Adding a processor replaces the default one, which does the sending.
+    config.add_log_record_processor(log_fields)
+    config.add_log_record_processor(
+      OpenTelemetry::SDK::Logs::Export::BatchLogRecordProcessor.new(OpenTelemetry::Exporter::OTLP::Logs::LogsExporter.new)
+    )
   end
 
   # Sending the log of a failed export would fail again, for as long as the

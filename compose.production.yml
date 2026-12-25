@@ -94,7 +94,7 @@ services:
   # its own, so the schedule lives with the app.
   scheduler:
     <<: *rails
-    command: ["supercronic", "config/crontab"]
+    command: ["supercronic", "-json", "-passthrough-logs", "config/crontab"]
     depends_on:
       migrate:
         condition: service_completed_successfully
