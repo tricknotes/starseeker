@@ -35,6 +35,16 @@ feature 'Activity' do
     expect(page).to have_css('li.repo', text: 'DIO/the-world [21]') {|li| li.has_no_css?('.starred_by_me') }
   end
 
+  scenario 'Ask the user to sign in again when GitHub rejects their token' do
+    allow_any_instance_of(User).to receive(:followings).and_raise(GithubGraphql::Unauthorized)
+
+    click_link 'Hot repositories'
+
+    expect(page).to have_current_path(root_path)
+    expect(page).to have_css('#alert', text: 'Please sign in with GitHub again.')
+    within('nav') { expect(page).to have_link('Sign in with GitHub') }
+  end
+
   scenario 'News Feed' do
     click_link 'Hot repositories'
     click_link '[News Feed]'
