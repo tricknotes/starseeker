@@ -16,6 +16,10 @@ class ActivitiesController < ApplicationController
     respond_to do |format|
       format.atom { logging_ua }
     end
+  rescue GithubGraphql::Unauthorized
+    # The feed cannot be built until the user logs in again, and a feed reader
+    # keeps asking for it, so this must not be reported as a server error.
+    head :unauthorized
   end
 
   private
