@@ -7,6 +7,11 @@ class ActivitiesController < ApplicationController
     @star_events = @user.daily_star_events_by_followings
     @ranking = @star_events.starred_ranking
     @starred_by_me = @user.starred_repository_names(@ranking.map(&:first))
+  rescue GithubGraphql::Unauthorized
+    # Only logging in again gives the user a new token, and the link for that is
+    # shown only to those who are logged out.
+    logout
+    redirect_to root_path, alert: 'GitHub no longer accepts your sign-in. Please sign in with GitHub again.'
   end
 
   def feed
