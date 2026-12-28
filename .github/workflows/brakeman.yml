@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: ruby/setup-ruby@v1.353.0
         with:
-          ruby-version: 4.0.10
+          ruby-version: 4.1.0
       - uses: reviewdog/action-brakeman@v2.21.0
         with:
           reporter: github-pr-review # Default is github-pr-check
