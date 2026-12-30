@@ -6,7 +6,7 @@ Sentry.init do |config|
   # Rails.logger, so forward it to Sentry Logs to see them next to errors.
   config.enabled_patches << :logger
 
-  # Keep every trace locally so a test request is always visible, but sample
-  # in production to stay within the quota.
-  config.traces_sample_rate = Rails.env.production? ? 0.1 : 1.0
+  # Traffic is low enough to keep every trace within the quota, and sampling
+  # would miss the slow pages that are rarely visited.
+  config.traces_sample_rate = 1.0
 end
