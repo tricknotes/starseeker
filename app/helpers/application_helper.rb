@@ -29,7 +29,17 @@ module ApplicationHelper
   end
 
   def avatar_image_tag(account, size)
-    image_tag(account.avatar_url, title: account.login, alt: account.login, size: size)
+    image_tag(sized_avatar_url(account.avatar_url, size), title: account.login, alt: account.login, size: size)
+  end
+
+  # GitHub serves avatars at up to 460px unless it is asked for a size.
+  # Twice the displayed size keeps them sharp on high density screens.
+  def sized_avatar_url(avatar_url, size)
+    return avatar_url unless avatar_url.to_s.start_with?('https://avatars.githubusercontent.com/')
+
+    uri = URI.parse(avatar_url)
+    uri.query = Rack::Utils.parse_query(uri.query).merge('s' => size.to_i * 2).to_query
+    uri.to_s
   end
 
   def html_title_about_user(user)

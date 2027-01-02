@@ -31,6 +31,27 @@ describe ApplicationHelper do
     end
   end
 
+  describe '#avatar_image_tag' do
+    def avatar_src(avatar_url, size)
+      account = Repository::Owner.new(login: 'DIO', avatar_url: avatar_url)
+      Nokogiri::HTML.fragment(avatar_image_tag(account, size)).at_css('img')[:src]
+    end
+
+    it 'asks GitHub for twice the displayed size, keeping the other parameters' do
+      expect(avatar_src('https://avatars.githubusercontent.com/u/1?u=abc&v=4', '52x52'))
+        .to eq('https://avatars.githubusercontent.com/u/1?s=104&u=abc&v=4')
+    end
+
+    it 'asks for a size when the URL has no parameters' do
+      expect(avatar_src('https://avatars.githubusercontent.com/u/1', '30x30'))
+        .to eq('https://avatars.githubusercontent.com/u/1?s=60')
+    end
+
+    it 'leaves URLs of other hosts as they are' do
+      expect(avatar_src('https://github.com/DIO.png', '30x30')).to eq('https://github.com/DIO.png')
+    end
+  end
+
   describe '#html_title_about_user' do
     context 'when user has username and name' do
       let(:user) { create(:user) }
