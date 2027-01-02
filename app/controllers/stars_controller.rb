@@ -1,8 +1,8 @@
 class StarsController < ApplicationController
   rescue_from Octokit::NotFound do
-    # `render file:` resolves its argument with File.exist?, so a relative path
-    # only works while the working directory happens to be the app root.
-    render status: :not_found, file: Rails.public_path.join('404.html').to_s, layout: false
+    # public/404.html cannot be used here: it is styled inline, which the
+    # content security policy of the application's own responses blocks.
+    render :not_found, status: :not_found, formats: :html
   end
 
   def index

@@ -35,6 +35,10 @@ feature 'Stars page' do
     visit stars_path(username: 'unknown-user')
 
     expect(page.status_code).to eq(404)
+    expect(page).to have_caption('User not found')
+    expect(page).to have_content('There is no GitHub user named "unknown-user".')
+    expect(page).to have_link('Back to the top page', href: root_path)
+    expect(page).to have_link('Sign in with GitHub')
   end
 
   scenario 'Show 404 page without asking GitHub for a username with an encoded path' do
